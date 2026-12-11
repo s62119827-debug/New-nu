@@ -1,0 +1,82 @@
+name: Render Rockefeller short
+
+on:
+  workflow_dispatch:
+
+jobs:
+  shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Unpack project
+        run: unzip -q shorts-studio.zip -d work
+
+      - name: Install
+        working-directory: work/shorts-studio
+        run: |
+          npm ci --no-audit --no-fund
+          if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; else npx remotion browser ensure; fi
+
+      - name: Render frames for this shard
+        working-directory: work/shorts-studio
+        env:
+          CONC: 3
+          COMP: RockShort
+        run: |
+          TOTAL=1550
+          SHARDS=20
+          PER=$(( (TOTAL + SHARDS - 1) / SHARDS ))
+          A=$(( ${{ matrix.shard }} * PER ))
+          B=$(( A + PER - 1 ))
+          if [ $B -ge $TOTAL ]; then B=$(( TOTAL - 1 )); fi
+          echo "Rendering frames $A..$B"
+          node scripts/render.mjs $A $B "seg_$(printf '%02d' ${{ matrix.shard }}).mp4"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seg-${{ matrix.shard }}
+          path: work/shorts-studio/seg_*.mp4
+          retention-days: 2
+
+  final:
+    needs: shards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project (for the audio)
+        run: unzip -q shorts-studio.zip -d work
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: seg-*
+          path: segs
+          merge-multiple: true
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Join segments and add sound
+        run: |
+          ls segs
+          for f in $(ls segs/seg_*.mp4 | sort); do echo "file '$PWD/$f'" >> list.txt; done
+          ffmpeg -y -f concat -safe 0 -i list.txt -i work/shorts-studio/audio/rockefeller.wav \
+            -map 0:v -map 1:a -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 \
+            -c:a aac -b:a 192k -shortest -movflags +faststart rockefeller-short.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 rockefeller-short.mp4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rockefeller-short-video
+          path: rockefeller-short.mp4
+          retention-days: 7
