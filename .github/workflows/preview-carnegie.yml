@@ -1,0 +1,33 @@
+name: Preview Carnegie frames
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sheet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Unpack project
+        run: unzip -q shorts-studio.zip -d work
+      - name: Install
+        working-directory: work/shorts-studio
+        run: |
+          npm ci --no-audit --no-fund
+          if [ -x /usr/bin/google-chrome ]; then echo "CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"; else npx remotion browser ensure; fi
+      - name: Render 20 test frames (one per shot, half size)
+        working-directory: work/shorts-studio
+        env:
+          COMP: CarnegieShort
+        run: |
+          mkdir -p ../../frames
+          node scripts/bridge-stills.mjs ../../frames/f_ 40,104,140,190,240,320,365,410,485,540,610,670,740,820,950,1020,1100,1150,1210,1260 0.5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: carnegie-test-frames
+          path: frames/
+          retention-days: 7
